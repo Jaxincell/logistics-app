@@ -1,0 +1,46 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/schibsted-grotesk';
+@import 'leaflet/dist/leaflet.css';
+
+@theme {
+  --font-sans: 'Schibsted Grotesk Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --color-ground: #edf0f3;
+  --color-surface: #ffffff;
+  --color-ink: #121c26;
+  --color-muted: #566676;
+  --color-line: #d6dce3;
+  --color-rail: #10171f;
+  --color-danfo: #f6b800;
+  --color-danfo-deep: #d99d00;
+  --color-danfo-ink: #1c1500;
+  --color-bad: #b3261e;
+  --color-good: #14602f;
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--color-ground);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+}
+
+.leaflet-container { font-family: var(--font-sans); border-radius: 8px; }
+.pin {
+  width: 22px; height: 22px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg);
+  border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4);
+}
+.pin > i { display:block; width:8px; height:8px; background:#fff; border-radius:50%; margin:5px; }
+.rider-dot {
+  width: 18px; height: 18px; border-radius: 50%; background: #121c26; border: 3px solid var(--color-danfo);
+  box-shadow: 0 0 0 4px rgba(246,184,0,.35);
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}
