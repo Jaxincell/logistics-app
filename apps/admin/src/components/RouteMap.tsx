@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
+import { addBaseMap } from '../lib/tiles';
 
 interface Props {
   pickup: [number, number];
@@ -16,10 +17,10 @@ export default function RouteMap({ pickup, dropoff, rider }: Props) {
   useEffect(() => {
     if (!el.current || map.current) return;
     const m = L.map(el.current, { scrollWheelZoom: false });
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(m);
+    const stopBase = addBaseMap(m);
     layer.current = L.layerGroup().addTo(m);
     map.current = m;
-    return () => { m.remove(); map.current = null; };
+    return () => { stopBase(); m.remove(); map.current = null; };
   }, []);
 
   useEffect(() => {

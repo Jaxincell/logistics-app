@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { LAGOS, reversePlace, searchPlaces, type GeoHit } from '../lib/geo';
 import { Button, Input } from './ui';
+import { addBaseMap } from '../lib/tiles';
 
 export interface Point { lat: number; lng: number }
 
@@ -28,6 +29,7 @@ export default function MapPicker({ color, value, address, onChange, onAddress, 
   const [searching, setSearching] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [tilesDown, setTilesDown] = useState(false);
 
   const place = (p: Point, fillAddress: boolean) => {
     onChange(p);
@@ -39,12 +41,10 @@ export default function MapPicker({ color, value, address, onChange, onAddress, 
   useEffect(() => {
     if (!el.current || map.current) return;
     const m = L.map(el.current, { zoomControl: true }).setView(value ? [value.lat, value.lng] : LAGOS, value ? 15 : 11);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19, attribution: '© OpenStreetMap contributors',
-    }).addTo(m);
+    const stopBase = addBaseMap(m, () => setTilesDown(true), () => setTilesDown(false));
     m.on('click', (e: L.LeafletMouseEvent) => place({ lat: e.latlng.lat, lng: e.latlng.lng }, true));
     map.current = m;
-    return () => { m.remove(); map.current = null; marker.current = null; };
+    return () => { stopBase(); m.remove(); map.current = null; marker.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -106,7 +106,12 @@ export default function MapPicker({ color, value, address, onChange, onAddress, 
           ))}
         </ul>
       )}
-      <div ref={el} className="h-56 w-full border border-line" data-testid="map" />
+      {tilesDown && (
+        <p className="text-[13px] text-bad" role="status">
+          The map picture could not load. Check your internet or turn off any ad blocker for this site. Search and pins still work, so you can keep booking.
+        </p>
+      )}
+      <div ref={el} className="h-72 w-full border border-line" data-testid="map" />
       <p className="text-[12px] text-muted">
         {value ? `Pin set at ${value.lat.toFixed(5)}, ${value.lng.toFixed(5)}. Drag it to adjust.` : 'Click the map to drop the pin. The price is worked out from the two pins.'}
       </p>
