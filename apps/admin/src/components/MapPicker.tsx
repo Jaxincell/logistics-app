@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { LAGOS, reversePlace, searchPlaces, type GeoHit } from '../lib/geo';
+import { HOME_CENTER, reversePlace, searchPlaces, type GeoHit } from '../lib/geo';
 import { Button, Input } from './ui';
 import { addBaseMap } from '../lib/tiles';
 
@@ -40,7 +40,7 @@ export default function MapPicker({ color, value, address, onChange, onAddress, 
 
   useEffect(() => {
     if (!el.current || map.current) return;
-    const m = L.map(el.current, { zoomControl: true }).setView(value ? [value.lat, value.lng] : LAGOS, value ? 15 : 11);
+    const m = L.map(el.current, { zoomControl: true }).setView(value ? [value.lat, value.lng] : HOME_CENTER, value ? 15 : 12);
     const stopBase = addBaseMap(m, () => setTilesDown(true), () => setTilesDown(false));
     m.on('click', (e: L.LeafletMouseEvent) => place({ lat: e.latlng.lat, lng: e.latlng.lng }, true));
     map.current = m;
