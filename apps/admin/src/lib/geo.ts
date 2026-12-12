@@ -3,6 +3,24 @@ export interface GeoHit { lat: number; lng: number; label: string }
 // Place search uses free services. If VITE_GEOAPIFY_KEY is set (a free key from geoapify.com)
 // it is tried first; then OpenStreetMap's search; then Photon. Whichever answers first with
 // results wins. Nigerian street coverage is patchy, so the map pin is always the source of truth.
+// Where the business operates. Searches favour this area and new maps open here.
+// Default is Benin City, Edo State. Override with VITE_MAP_CENTER="lat,lng" (e.g. "6.5244,3.3792" for Lagos).
+function readCenter(): [number, number] {
+  const raw = (import.meta.env.VITE_MAP_CENTER as string | undefined)?.split(',').map((x) => parseFloat(x.trim()));
+  return raw && raw.length === 2 && raw.every((n) => Number.isFinite(n)) ? [raw[0], raw[1]] : [6.335, 5.6037];
+}
+export const HOME_CENTER: [number, number] = readCenter();
+const [CLAT, CLNG] = HOME_CENTER;
+
+// Short names people actually say, mapped to what the map services know.
+const ALIASES: [RegExp, string][] = [
+  [/\buniben\b/gi, 'University of Benin'],
+  [/\bunilag\b/gi, 'University of Lagos'],
+  [/\bunn\b/gi, 'University of Nigeria'],
+  [/\bmain\s?gate\b/gi, 'main gate'],
+];
+const expand = (q: string) => ALIASES.reduce((t, [re, to]) => t.replace(re, to), q.trim());
+
 const GEOAPIFY_KEY = (import.meta.env.VITE_GEOAPIFY_KEY as string | undefined)?.trim();
 
 async function getJson<T>(url: string, ms = 7000): Promise<T> {
@@ -28,14 +46,14 @@ const photonLabel = (p: NonNullable<PhotonFeature['properties']>) =>
 
 async function searchNominatim(q: string): Promise<GeoHit[]> {
   const rows = await getJson<Array<{ lat: string; lon: string; display_name: string }>>(
-    'https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&limit=5&q=' + encodeURIComponent(q));
+    `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&limit=5&viewbox=${CLNG - 0.5},${CLAT + 0.5},${CLNG + 0.5},${CLAT - 0.5}&q=` + encodeURIComponent(q));
   return rows.map((r) => ({ lat: parseFloat(r.lat), lng: parseFloat(r.lon), label: r.display_name }));
 }
 
 async function searchPhoton(q: string): Promise<GeoHit[]> {
   // bbox keeps results inside Nigeria; lat/lon nudges results towards Lagos
   const j = await getJson<{ features?: PhotonFeature[] }>(
-    'https://photon.komoot.io/api/?limit=8&lat=6.52&lon=3.38&bbox=2.6,4.2,14.7,13.9&q=' + encodeURIComponent(q));
+    `https://photon.komoot.io/api/?limit=8&lat=${CLAT}&lon=${CLNG}&bbox=2.6,4.2,14.7,13.9&q=` + encodeURIComponent(q));
   return (j.features ?? [])
     .filter((f) => f.geometry?.coordinates && (!f.properties?.countrycode || f.properties.countrycode === 'NG'))
     .slice(0, 5)
@@ -45,15 +63,21 @@ async function searchPhoton(q: string): Promise<GeoHit[]> {
 interface GeoapifyFeature { properties?: { formatted?: string; lat?: number; lon?: number } }
 
 async function searchGeoapify(q: string): Promise<GeoHit[]> {
-  const j = await getJson<{ features?: GeoapifyFeature[] }>(
-    'https://api.geoapify.com/v1/geocode/search?limit=5&filter=countrycode:ng&bias=proximity:3.38,6.52&text='
-    + encodeURIComponent(q) + '&apiKey=' + encodeURIComponent(GEOAPIFY_KEY ?? ''));
-  return (j.features ?? [])
-    .filter((f) => typeof f.properties?.lat === 'number' && typeof f.properties?.lon === 'number')
-    .map((f) => ({ lat: f.properties!.lat!, lng: f.properties!.lon!, label: f.properties!.formatted || q }));
+  const run = async (filter: string) => {
+    const j = await getJson<{ features?: GeoapifyFeature[] }>(
+      `https://api.geoapify.com/v1/geocode/search?limit=5&filter=${filter}&bias=proximity:${CLNG},${CLAT}&text=`
+      + encodeURIComponent(q) + '&apiKey=' + encodeURIComponent(GEOAPIFY_KEY ?? ''));
+    return (j.features ?? [])
+      .filter((f) => typeof f.properties?.lat === 'number' && typeof f.properties?.lon === 'number')
+      .map((f) => ({ lat: f.properties!.lat!, lng: f.properties!.lon!, label: f.properties!.formatted || q }));
+  };
+  // first look within about 40 km of home, then anywhere in Nigeria
+  const near = await run(`circle:${CLNG},${CLAT},40000`);
+  return near.length ? near : run('countrycode:ng');
 }
 
-export async function searchPlaces(q: string): Promise<GeoHit[]> {
+export async function searchPlaces(raw: string): Promise<GeoHit[]> {
+  const q = expand(raw);
   const services = [...(GEOAPIFY_KEY ? [searchGeoapify] : []), searchNominatim, searchPhoton];
   let worked = false;
   for (const svc of services) {
@@ -88,5 +112,3 @@ export async function reversePlace(lat: number, lng: number): Promise<string | n
     return null;
   }
 }
-
-export const LAGOS: [number, number] = [6.5244, 3.3792];
