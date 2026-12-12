@@ -1,8 +1,9 @@
 export interface GeoHit { lat: number; lng: number; label: string }
 
-// Place search uses free public services (light use only). The first one is tried,
-// and if it is blocked or slow a second one is used. Nigerian street coverage is
-// patchy, so the map pin is always the source of truth.
+// Place search uses free services. If VITE_GEOAPIFY_KEY is set (a free key from geoapify.com)
+// it is tried first; then OpenStreetMap's search; then Photon. Whichever answers first with
+// results wins. Nigerian street coverage is patchy, so the map pin is always the source of truth.
+const GEOAPIFY_KEY = (import.meta.env.VITE_GEOAPIFY_KEY as string | undefined)?.trim();
 
 async function getJson<T>(url: string, ms = 7000): Promise<T> {
   const ctl = new AbortController();
@@ -41,15 +42,40 @@ async function searchPhoton(q: string): Promise<GeoHit[]> {
     .map((f) => ({ lat: f.geometry!.coordinates![1], lng: f.geometry!.coordinates![0], label: photonLabel(f.properties ?? {}) || q }));
 }
 
+interface GeoapifyFeature { properties?: { formatted?: string; lat?: number; lon?: number } }
+
+async function searchGeoapify(q: string): Promise<GeoHit[]> {
+  const j = await getJson<{ features?: GeoapifyFeature[] }>(
+    'https://api.geoapify.com/v1/geocode/search?limit=5&filter=countrycode:ng&bias=proximity:3.38,6.52&text='
+    + encodeURIComponent(q) + '&apiKey=' + encodeURIComponent(GEOAPIFY_KEY ?? ''));
+  return (j.features ?? [])
+    .filter((f) => typeof f.properties?.lat === 'number' && typeof f.properties?.lon === 'number')
+    .map((f) => ({ lat: f.properties!.lat!, lng: f.properties!.lon!, label: f.properties!.formatted || q }));
+}
+
 export async function searchPlaces(q: string): Promise<GeoHit[]> {
-  try {
-    const r = await searchNominatim(q);
-    if (r.length) return r;
-  } catch { /* try the other service */ }
-  return searchPhoton(q);
+  const services = [...(GEOAPIFY_KEY ? [searchGeoapify] : []), searchNominatim, searchPhoton];
+  let worked = false;
+  for (const svc of services) {
+    try {
+      const r = await svc(q);
+      worked = true;
+      if (r.length) return r;
+    } catch { /* try the next service */ }
+  }
+  if (!worked) throw new Error('Search is unavailable right now');
+  return [];
 }
 
 export async function reversePlace(lat: number, lng: number): Promise<string | null> {
+  if (GEOAPIFY_KEY) {
+    try {
+      const j = await getJson<{ features?: GeoapifyFeature[] }>(
+        `https://api.geoapify.com/v1/geocode/reverse?lat=${lat}&lon=${lng}&apiKey=${encodeURIComponent(GEOAPIFY_KEY)}`, 5000);
+      const f = j.features?.[0]?.properties?.formatted;
+      if (f) return f;
+    } catch { /* try the next service */ }
+  }
   try {
     const j = await getJson<{ display_name?: string }>(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`, 5000);
     if (j.display_name) return j.display_name;
