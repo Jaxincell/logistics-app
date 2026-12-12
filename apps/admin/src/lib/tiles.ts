@@ -1,50 +1,66 @@
-import L from 'leaflet';
+export interface GeoHit { lat: number; lng: number; label: string }
 
-// Map pictures come from free public servers. If the first one is blocked or slow
-// (some networks and ad blockers block one or the other), we switch to the next.
-const SOURCES: { url: string; opts: L.TileLayerOptions }[] = [
-  {
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-    opts: { subdomains: 'abcd', maxZoom: 19, attribution: '&copy; OpenStreetMap contributors &copy; CARTO' },
-  },
-  {
-    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    opts: { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' },
-  },
-];
+// Place search uses free public services (light use only). The first one is tried,
+// and if it is blocked or slow a second one is used. Nigerian street coverage is
+// patchy, so the map pin is always the source of truth.
 
-/**
- * Adds the base map to a Leaflet map, falls back to another provider if tiles fail to load,
- * and keeps the map sized correctly when its box changes. Returns a cleanup function.
- * `onFail` runs only if every provider failed (the map would be blank).
- */
-export function addBaseMap(m: L.Map, onFail?: () => void, onOk?: () => void): () => void {
-  let idx = 0;
-  let errors = 0;
-  let layer: L.TileLayer | null = null;
-  let done = false;
-
-  const use = (i: number) => {
-    layer?.remove();
-    errors = 0;
-    layer = L.tileLayer(SOURCES[i].url, SOURCES[i].opts).addTo(m);
-    layer.on('tileload', () => { errors = 0; onOk?.(); });
-    layer.on('tileerror', () => {
-      if (done) return;
-      errors += 1;
-      if (errors < 4) return;
-      if (idx + 1 < SOURCES.length) { idx += 1; use(idx); } else { onFail?.(); }
-    });
-  };
-  use(0);
-
-  const box = m.getContainer();
-  let ro: ResizeObserver | null = null;
-  if (typeof ResizeObserver !== 'undefined') {
-    ro = new ResizeObserver(() => m.invalidateSize());
-    ro.observe(box);
+async function getJson<T>(url: string, ms = 7000): Promise<T> {
+  const ctl = new AbortController();
+  const t = window.setTimeout(() => ctl.abort(), ms);
+  try {
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: ctl.signal });
+    if (!res.ok) throw new Error('Search is unavailable right now');
+    return (await res.json()) as T;
+  } finally {
+    window.clearTimeout(t);
   }
-  const t = window.setTimeout(() => m.invalidateSize(), 250);
-
-  return () => { done = true; window.clearTimeout(t); ro?.disconnect(); };
 }
+
+interface PhotonFeature {
+  geometry?: { coordinates?: [number, number] };
+  properties?: { name?: string; housenumber?: string; street?: string; district?: string; city?: string; county?: string; state?: string; country?: string; countrycode?: string };
+}
+
+const photonLabel = (p: NonNullable<PhotonFeature['properties']>) =>
+  [p.name, [p.housenumber, p.street].filter(Boolean).join(' '), p.district, p.city, p.state, p.country]
+    .filter((x, i, a) => x && a.indexOf(x) === i).join(', ');
+
+async function searchNominatim(q: string): Promise<GeoHit[]> {
+  const rows = await getJson<Array<{ lat: string; lon: string; display_name: string }>>(
+    'https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&limit=5&q=' + encodeURIComponent(q));
+  return rows.map((r) => ({ lat: parseFloat(r.lat), lng: parseFloat(r.lon), label: r.display_name }));
+}
+
+async function searchPhoton(q: string): Promise<GeoHit[]> {
+  // bbox keeps results inside Nigeria; lat/lon nudges results towards Lagos
+  const j = await getJson<{ features?: PhotonFeature[] }>(
+    'https://photon.komoot.io/api/?limit=8&lat=6.52&lon=3.38&bbox=2.6,4.2,14.7,13.9&q=' + encodeURIComponent(q));
+  return (j.features ?? [])
+    .filter((f) => f.geometry?.coordinates && (!f.properties?.countrycode || f.properties.countrycode === 'NG'))
+    .slice(0, 5)
+    .map((f) => ({ lat: f.geometry!.coordinates![1], lng: f.geometry!.coordinates![0], label: photonLabel(f.properties ?? {}) || q }));
+}
+
+export async function searchPlaces(q: string): Promise<GeoHit[]> {
+  try {
+    const r = await searchNominatim(q);
+    if (r.length) return r;
+  } catch { /* try the other service */ }
+  return searchPhoton(q);
+}
+
+export async function reversePlace(lat: number, lng: number): Promise<string | null> {
+  try {
+    const j = await getJson<{ display_name?: string }>(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`, 5000);
+    if (j.display_name) return j.display_name;
+  } catch { /* try the other service */ }
+  try {
+    const j = await getJson<{ features?: PhotonFeature[] }>(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`, 5000);
+    const p = j.features?.[0]?.properties;
+    return p ? photonLabel(p) || null : null;
+  } catch {
+    return null;
+  }
+}
+
+export const LAGOS: [number, number] = [6.5244, 3.3792];
